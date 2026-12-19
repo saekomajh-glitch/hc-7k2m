@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>건강 관리</title>
+<meta name="theme-color" content="#26402F">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="건강 관리">
+<meta name="robots" content="noindex, nofollow">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="app" id="app">
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-date" id="brand-date"></div>
+      <h1 class="brand-title">건강 관리</h1>
+    </div>
+    <nav class="sidebar-nav" id="sidebar-nav"></nav>
+    <div class="sync-status" id="sync-status"></div>
+  </aside>
+  <header class="mobile-header">
+    <h1 class="brand-title-mobile">건강 관리</h1>
+    <div class="mobile-sync-status" id="mobile-sync-status"></div>
+  </header>
+  <main class="content" id="main"></main>
+  <nav class="mobile-bottomnav" id="mobile-bottomnav"></nav>
+</div>
+<div class="modal-back" id="modal" hidden></div>
+<div class="lock" id="lock" hidden></div>
+<div class="toast" id="toast" hidden></div>
+<div class="update-bar" id="update-bar" hidden><span>새 버전이 준비됐습니다</span><button type="button" id="update-btn">새로고침</button></div>
+
+<!-- Google 로그인(동기화에만 사용). 못 불러와도 나머지 기능은 오프라인으로 동작 -->
+<script src="https://accounts.google.com/gsi/client" async defer></script>
+<script src="lib/xlsx.mini.min.js"></script>
+<script src="lib/jszip.min.js"></script>
+<script src="initial-data.js"></script>
+<script src="product-dictionary.js"></script>
+<script src="nutrition-data.js"></script>
+<script src="app.js"></script>
+<script src="sync.js"></script>
+</body>
+</html>
