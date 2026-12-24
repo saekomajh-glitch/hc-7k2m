@@ -15,7 +15,7 @@
 (function () {
   "use strict";
 
-  var APP_VERSION = "1.10.0";
+  var APP_VERSION = "1.10.1";
   var DATA_KEY = "hc.data.v1";
   var DEVICE_KEY = "hc.device.v1";
   var OLD_DATA_KEY = "supp.data.v1", OLD_RECS_KEY = "supp.recs.v1", OLD_DEVICE_KEY = "supp.device.v1";
@@ -528,16 +528,41 @@
 
   // ---------------------------------------------------------------- 내보내기
   function setExcelStyles(zip) {
-    // 맑은 고딕 10pt + 줄바꿈(여러 줄이 보이고 행 높이가 내용에 맞게) — 인쇄 배율은 사용자가 직접 조정
+    // 맑은 고딕 10pt + 줄바꿈. 스타일 3개: 기본(idx) · 숫자 천 단위 쉼표(idx+1) · 굵게(제목 줄, idx+2)
     return zip.file("xl/styles.xml").async("string").then(function (xml) {
-      xml = xml.replace(/<font>[\s\S]*?<\/font>|<font\/>/, "<font><sz val=\"10\"/><name val=\"맑은 고딕\"/><family val=\"3\"/><charset val=\"129\"/></font>");
+      var F = "<sz val=\"10\"/><name val=\"맑은 고딕\"/><family val=\"3\"/><charset val=\"129\"/>";
+      xml = xml.replace(/<font>[\s\S]*?<\/font>|<font\/>/, "<font>" + F + "</font>");
+      var fm = /<fonts count="(\d+)"[^>]*>/.exec(xml), bold = fm ? +fm[1] : 1;
+      xml = xml.replace(/<fonts count="(\d+)"([^>]*)>([\s\S]*?)<\/fonts>/, function (_, c, at, inner) { return "<fonts count=\"" + (+c + 1) + "\"" + at + ">" + inner + "<font><b/>" + F + "</font></fonts>"; });
       var m = /<cellXfs count="(\d+)">/.exec(xml); var idx = m ? +m[1] : 0;
+      var AL = "<alignment vertical=\"top\" wrapText=\"1\"/>";
       xml = xml.replace(/<cellXfs count="(\d+)">([\s\S]*?)<\/cellXfs>/, function (_, c, inner) {
-        return "<cellXfs count=\"" + (+c + 1) + "\">" + inner + "<xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\" applyAlignment=\"1\"><alignment vertical=\"top\" wrapText=\"1\"/></xf></cellXfs>";
+        return "<cellXfs count=\"" + (+c + 4) + "\">" + inner +
+          "<xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\" applyAlignment=\"1\">" + AL + "</xf>" +
+          "<xf numFmtId=\"3\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\" applyNumberFormat=\"1\" applyAlignment=\"1\">" + AL + "</xf>" +
+          "<xf numFmtId=\"3\" fontId=\"" + bold + "\" fillId=\"0\" borderId=\"0\" xfId=\"0\" applyFont=\"1\" applyNumberFormat=\"1\" applyAlignment=\"1\">" + AL + "</xf>" +
+          "<xf numFmtId=\"0\" fontId=\"" + bold + "\" fillId=\"0\" borderId=\"0\" xfId=\"0\" applyFont=\"1\"/></cellXfs>";
       });
       zip.file("xl/styles.xml", xml);
       return idx;
     });
+  }
+  // 글자 폭(엑셀 열 너비 단위, 숫자 0 = 1): 한글 1.75, 영문·숫자 0.95, 기호 0.6, 띄어쓰기 0.5
+  function textWidth(t) { var w = 0; for (var i = 0; i < t.length; i++) { var c = t.charCodeAt(i); w += c >= 0x1100 ? 1.75 : c === 32 ? 0.5 : /[A-Za-z0-9]/.test(t[i]) ? 0.95 : 0.6; } return w; }
+  // 셀이 줄바꿈되어 차지하는 줄 수 (엑셀처럼 띄어쓰기 단위로 넘김)
+  function cellLines(v, wch) {
+    if (v == null || v === "") return 1;
+    var avail = Math.max(4, wch - 0.8);
+    return String(v).split("\n").reduce(function (a, line) {
+      var n = 1, cur = 0;
+      line.split(" ").forEach(function (word, k) {
+        var w = textWidth(word), sp = k ? 0.5 : 0;
+        if (cur && cur + sp + w > avail) { n++; cur = 0; sp = 0; }
+        while (w > avail) { n++; w -= avail; }
+        cur += sp + w;
+      });
+      return a + n;
+    }, 0);
   }
   function excelBlob(sheets) {
     var XLSX = window.XLSX, wb = XLSX.utils.book_new();
@@ -545,6 +570,9 @@
       var rows = sh[1].map(function (r) { return r.map(function (v) { return typeof v === "string" ? trimLines(v) : v; }); });
       var ws = XLSX.utils.aoa_to_sheet(rows);
       ws["!cols"] = sh[2].map(function (w) { return { wch: w }; });
+      // 행 높이를 내용에 맞게: 맑은 고딕 10pt 한 줄 15pt, 위아래 여백 1.5pt
+      var tRows = sh[4] || [];
+      ws["!rows"] = rows.map(function (r, ri) { var n = 1; if (tRows.indexOf(ri) < 0) r.forEach(function (v, i) { n = Math.max(n, cellLines(v, sh[2][i] || 10)); }); return { hpt: Math.round((n * 15 + 1.5) * 4) / 4 }; });
       ws["!margins"] = { left: 0.59, right: 0.59, top: 0.59, bottom: 0.59, header: 0.3, footer: 0.3 };
       XLSX.utils.book_append_sheet(wb, ws, sh[0]);
     });
@@ -554,45 +582,83 @@
       return setExcelStyles(zip).then(function (idx) {
         var names = Object.keys(zip.files).filter(function (n) { return /^xl\/worksheets\/sheet\d+\.xml$/.test(n); });
         return Promise.all(names.map(function (n) {
-          return zip.file(n).async("string").then(function (x) { zip.file(n, x.replace(/<c r="/g, "<c s=\"" + idx + "\" r=\"").replace(/<c s="\d+" r="([^"]+)" s="(\d+)"/g, "<c r=\"$1\" s=\"$2\"")); });
+          var shIdx = +/sheet(\d+)\.xml$/.exec(n)[1] - 1, boldRows = (sheets[shIdx] && sheets[shIdx][3]) || [0], tRows = (sheets[shIdx] && sheets[shIdx][4]) || [];
+          return zip.file(n).async("string").then(function (x) {
+            x = x.replace(/<row r="(\d+)"([^>]*)>([\s\S]*?)<\/row>/g, function (_, rn, at, inner) {
+              var b = boldRows.indexOf(+rn - 1) >= 0, tt = tRows.indexOf(+rn - 1) >= 0;
+              inner = inner.replace(/<c r="([^"]+)"([^>]*?)(\/?)>/g, function (__, ref, rest, sl) {
+                rest = rest.replace(/\s*s="\d+"/, "");
+                var num = !/\st="(s|str|inlineStr|b|e)"/.test(rest);
+                return "<c r=\"" + ref + "\" s=\"" + (tt ? idx + 3 : b ? idx + 2 : num ? idx + 1 : idx) + "\"" + rest + sl + ">";
+              });
+              return "<row r=\"" + rn + "\"" + at + ">" + inner + "</row>";
+            });
+            zip.file(n, x);
+          });
         }));
       }).then(function () { return zip.generateAsync({ type: "blob", mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }); });
     });
   }
   function workbookSheets() {
+    // 모든 목록은 최신순(날짜가 없는 항목은 맨 아래)
+    function desc(f) { return function (a, b) { var x = f(a) || "", y = f(b) || ""; return x === y ? 0 : (x < y ? 1 : -1); }; }
     var s1 = [["그룹", "품명", "제조사", "주성분·함량", "효능", "복용 방법", "상태", "복용 시작일", "교체 주기(개월)", "교체 예정일", "1통 수량", "남은 개수", "소진 예정일", "단가", "구매처", "총 구매비용", "메모"]];
-    sortedGroups().concat([{ id: null, name: "미분류" }]).forEach(function (g) {
-      (g.id ? members(g.id) : data.supplements.filter(function (s) { return !s.groupId; })).forEach(function (s) {
+    data.supplements.slice().sort(desc(function (s) { return s.startDate; })).forEach(function (s) {
+      var g = { name: s.groupId ? groupName(s.groupId) : "미분류" };
+      (function () {
         var st = stock(s);
         s1.push([g.name, s.name, s.maker || "", s.ingredients || "", s.effect || "", doseText(s), statusLabel(s.status), s.startDate || "", s.periodMonths || "", swapDue(s) || "", s.countPerBottle || "", st ? st.left : "", st ? st.runOut : "", s.price || "", s.store || "", totalCost(s.id), [s.status === "food" && s.altFood ? "식품 대체: " + s.altFood : "", s.note || ""].filter(Boolean).join("\n")]);
-      });
+      })();
     });
     var s2 = [["구매일", "품명", "구매처", "단가", "수량(통)", "금액"]];
     data.purchases.slice().sort(function (a, b) { return a.date < b.date ? 1 : -1; }).forEach(function (p) { var s = get("supplements", p.supplementId); s2.push([p.date, s ? s.name : "(삭제됨)", p.store || "", +p.price || 0, +p.qty || 1, (+p.price || 0) * (+p.qty || 1)]); });
-    var s3 = [["월", "복용한 영양제 수", "영양제 비용"]];
-    for (var i = 11; i >= 0; i--) { var m = monthAdd(ym(today()), -i); s3.push([m, activeInMonth(m).length, costByMonth(m)]); }
+    // 통계: 앱의 월별 리포트 · 누적 비용 · 증상 요약을 한 시트에
+    var st = [], bold = [], titles = [0];
+    function title(t) { if (st.length) st.push([]); titles.push(st.length); st.push([t]); }
+    function head(r) { bold.push(st.length); st.push(r); }
+    st.push(["건강 관리 통계 (" + today() + " 기준)"]);
+    title("■ 연도별 비용 (누적 비용 화면)"); head(["연도", "영양제", "진료비", "약값", "합계", "누계"]);
+    var yrs = costYears(), cum = 0, yrows = [];
+    yrs.forEach(function (y) { var a = supByYear(y), f = 0, dr = 0; data.visits.forEach(function (v) { if ((v.date || "").slice(0, 4) === y) { f += clinicFee(v); dr += drugFee(v); } }); cum += a + f + dr; yrows.push([y + "년", a, f, dr, a + f + dr, cum]); });
+    yrows.reverse().forEach(function (r) { st.push(r); });
+    title("■ 월별 요약 (최근 12개월, 월별 리포트)"); head(["월", "복용 영양제 수", "영양제", "진료비", "약값", "합계", "진료 건수", "건강 기록 수", "많았던 증상"]);
+    for (var i = 0; i < 12; i++) {
+      var m = monthAdd(ym(today()), -i), f2 = 0, d2 = 0, nv = 0;
+      data.visits.forEach(function (v) { if (ym(v.date) === m) { f2 += clinicFee(v); d2 += drugFee(v); nv++; } });
+      var sd = symptomData(m + "-01", addDays(monthAdd(m, 1) + "-01", -1));
+      st.push([m, activeInMonth(m).length, costByMonth(m), f2, d2, costByMonth(m) + f2 + d2, nv, sd.logs.length, sd.found.slice(0, 4).map(function (x) { return x.name + " " + x.days.length + "일"; }).join(", ")]);
+    }
+    var from30 = addDays(today(), -29), sy = symptomData(from30, today());
+    title("■ 최근 30일 몸 상태 (" + from30 + " ~ " + today() + ", 건강 기록 " + sy.logs.length + "건)"); head(["증상", "기록 일수", "기간", "상태"]);
+    sy.found.forEach(function (x) { st.push([x.name, x.days.length, x.days[0] + (x.days.length > 1 ? " ~ " + x.days[x.days.length - 1] : ""), x.tag]); });
+    if (sy.other) st.push(["기타 메모", sy.other, "", ""]);
+    if (!sy.logs.length) st.push(["이 기간 건강 기록이 없습니다."]);
+    title("■ 제조사별 영양제 비용 (전체 기간)"); head(["제조사", "구매 횟수", "금액"]);
+    var byMk = {}; data.purchases.forEach(function (p) { var sp = get("supplements", p.supplementId), k = (sp && sp.maker) || "기타"; byMk[k] = byMk[k] || [0, 0]; byMk[k][0]++; byMk[k][1] += (+p.price || 0) * (+p.qty || 1); });
+    Object.keys(byMk).sort(function (a, b) { return byMk[b][1] - byMk[a][1]; }).forEach(function (k) { st.push([k, byMk[k][0], byMk[k][1]]); });
     var s4 = [["병원", "진료과", "다음 진료일", "약품명", "성분·함량", "효능", "복용 방법", "주의사항", "처방일", "처방 일수", "약 종료일", "상태"]];
-    data.medications.forEach(function (m) { var h = get("hospitals", m.hospitalId) || {}; s4.push([h.name || "", h.dept || "", h.nextVisit || "", m.name, m.ingredient || "", m.effect || "", doseText(m), m.caution || "", m.prescribedDate || "", m.prescribedDays || "", medRunOut(m) || "", m.status === "active" ? "복용중" : "중단"]); });
+    data.medications.slice().sort(desc(function (m) { return m.prescribedDate; })).forEach(function (m) { var h = get("hospitals", m.hospitalId) || {}; s4.push([h.name || "", h.dept || "", h.nextVisit || "", m.name, m.ingredient || "", m.effect || "", doseText(m), m.caution || "", m.prescribedDate || "", m.prescribedDays || "", medRunOut(m) || "", m.status === "active" ? "복용중" : "중단"]); });
     var s5 = [["날짜", "내용"]];
     data.healthLogs.slice().sort(function (a, b) { return a.date < b.date ? 1 : -1; }).forEach(function (l) { s5.push([l.date, logText(l)]); });
     var s6 = [["출처", "품명", "제조사", "주성분", "효능", "그룹", "상태", "채널", "링크"]];
-    data.candidates.forEach(function (c) { s6.push([srcLabel(c.source), c.name, c.maker || "", c.ingredients || "", c.effect || "", groupName(candGroup(c)), { candidate: "후보", hold: "보류", moved: "복용으로 옮김" }[c.status] || "", c.channel || "", c.link || ""]); });
+    data.candidates.slice().sort(desc(function (c) { return c.createdAt; })).forEach(function (c) { s6.push([srcLabel(c.source), c.name, c.maker || "", c.ingredients || "", c.effect || "", groupName(candGroup(c)), { candidate: "후보", hold: "보류", moved: "복용으로 옮김" }[c.status] || "", c.channel || "", c.link || ""]); });
     var s7 = [["구입처", "구매 횟수", "금액"]], bySt = {};
     data.purchases.forEach(function (p) { var k = storeOf(p); bySt[k] = bySt[k] || [0, 0]; bySt[k][0]++; bySt[k][1] += (+p.price || 0) * (+p.qty || 1); });
-    Object.keys(bySt).sort(function (a, b) { return bySt[b][1] - bySt[a][1]; }).forEach(function (k) { s7.push([k, bySt[k][0], bySt[k][1]]); });
+    title("■ 구입처별 영양제 비용 (전체 기간)"); head(s7[0]);
+    Object.keys(bySt).sort(function (a, b) { return bySt[b][1] - bySt[a][1]; }).forEach(function (k) { st.push([k, bySt[k][0], bySt[k][1]]); });
     var s8 = [["약 이름", "효능", "성분·함량", "복용 방법", "주의사항", "구매일", "구매처", "금액", "유효기간", "상태", "메모"]];
-    data.otcMeds.slice().sort(function (a, b) { return a.name.localeCompare(b.name, "ko"); }).forEach(function (o) { s8.push([o.name, o.effect || "", o.ingredient || "", o.dose || "", o.caution || "", o.buyDate || "", o.store || "", o.price == null ? "" : +o.price, o.expiry || "", (o.status || "have") === "have" ? "가지고 있음" : "다 먹음", o.note || ""]); });
+    data.otcMeds.slice().sort(desc(function (o) { return o.buyDate; })).forEach(function (o) { s8.push([o.name, o.effect || "", o.ingredient || "", o.dose || "", o.caution || "", o.buyDate || "", o.store || "", o.price == null ? "" : +o.price, o.expiry || "", (o.status || "have") === "have" ? "가지고 있음" : "다 먹음", o.note || ""]); });
     function stepsNum(t) { return kbSteps(t).map(function (x, i) { return (i + 1) + ") " + x; }).join("\n"); }
     var s9 = [["용도", "음식 이름", "재료", "조리 방법", "메모", "사진"]];
-    data.meals.slice().sort(function (a, b) { return (a.when || "").localeCompare(b.when || "", "ko"); }).forEach(function (x) { s9.push([x.when || "", x.name || "", x.ingredients || "", stepsNum(x.steps), x.note || "", (x.images || []).length ? (x.images.length + "장 (앱에서 보기)") : ""]); });
+    data.meals.slice().sort(desc(function (x) { return x.createdAt; })).forEach(function (x) { s9.push([x.when || "", x.name || "", x.ingredients || "", stepsNum(x.steps), x.note || "", (x.images || []).length ? (x.images.length + "장 (앱에서 보기)") : ""]); });
     var s10 = [["제목", "동작", "메모", "사진"]];
-    data.exercises.slice().sort(function (a, b) { return kbTitle("exercises", a).localeCompare(kbTitle("exercises", b), "ko"); }).forEach(function (x) { s10.push([kbTitle("exercises", x), stepsNum(x.steps), x.note || "", (x.images || []).length ? (x.images.length + "장 (앱에서 보기)") : ""]); });
+    data.exercises.slice().sort(desc(function (x) { return x.createdAt; })).forEach(function (x) { s10.push([kbTitle("exercises", x), stepsNum(x.steps), x.note || "", (x.images || []).length ? (x.images.length + "장 (앱에서 보기)") : ""]); });
     var s12 = [["날짜", "아침", "점심", "저녁", "간식", "열량(kcal)", "탄수화물(g)", "단백질(g)", "지방(g)", "나트륨(mg)", "칼슘(mg)", "비타민C(mg)", "오메가3 EPA·DHA(g)"]], mdays = {};
     data.mealLogs.forEach(function (x) { if (x.text) mdays[x.date] = 1; });
     Object.keys(mdays).sort().reverse().forEach(function (d) { var its = []; SLOTS.forEach(function (sl) { its = its.concat(parseFoods(mealText(d, sl[0])).items); }); var S = sumFoods(its, 1); s12.push([d].concat(SLOTS.map(function (sl) { return mealText(d, sl[0]); })).concat([Math.round(S.tot.kcal), Math.round(S.tot.carb), Math.round(S.tot.pro), Math.round(S.tot.fat), Math.round(S.tot.na), Math.round(S.tot.ca), Math.round(S.tot.vc), Math.round(S.tot.o3 * 10) / 10])); });
     var s11 = [["병원명", "진료과", "진료일", "진료비", "약값", "증상", "처방전", "다음 진료", "메모"]];
     data.visits.slice().sort(function (a, b) { return a.date < b.date ? 1 : -1; }).forEach(function (v) { s11.push([hospitalName(v.hospitalId), v.dept || "", v.date, clinicFee(v) || "", drugFee(v) || "", v.symptom || "", visitMedsText(v), v.nextVisit || "", v.note || ""]); });
-    return [["영양제", s1, [14, 26, 12, 28, 20, 20, 8, 12, 9, 12, 8, 8, 12, 9, 12, 11, 30]], ["구매 이력", s2, [12, 28, 14, 10, 8, 10]], ["월별 요약", s3, [10, 16, 12]], ["구입처별", s7, [16, 10, 12]], ["처방약", s4, [14, 10, 12, 24, 22, 24, 18, 40, 12, 9, 12, 8]], ["건강 기록", s5, [12, 80]], ["병원진료", s11, [16, 10, 11, 10, 10, 36, 36, 11, 20]], ["상비약", s8, [22, 18, 18, 24, 22, 11, 12, 9, 11, 10, 20]], ["먹은 음식", s12, [11, 24, 24, 24, 20, 10, 10, 10, 9, 10, 9, 10, 12]], ["식단", s9, [12, 18, 30, 50, 20, 14]], ["운동", s10, [24, 56, 20, 14]], ["추천 영양제", s6, [10, 30, 12, 24, 20, 14, 10, 16, 36]]];
+    return [["통계", st, [16, 14, 12, 12, 12, 12, 10, 12, 30], bold, titles], ["영양제", s1, [14, 26, 12, 28, 20, 20, 8, 12, 9, 12, 8, 8, 12, 9, 12, 11, 30]], ["구매 이력", s2, [12, 28, 14, 10, 8, 10]], ["처방약", s4, [14, 10, 12, 24, 22, 24, 18, 40, 12, 9, 12, 8]], ["건강 기록", s5, [12, 80]], ["병원진료", s11, [16, 10, 11, 10, 10, 36, 36, 11, 20]], ["상비약", s8, [22, 18, 18, 24, 22, 11, 12, 9, 11, 10, 20]], ["먹은 음식", s12, [11, 24, 24, 24, 20, 10, 10, 10, 9, 10, 9, 10, 12]], ["식단", s9, [12, 18, 30, 50, 20, 14]], ["운동", s10, [24, 56, 20, 14]], ["추천 영양제", s6, [10, 30, 12, 24, 20, 14, 10, 16, 36]]];
   }
   function saveBlob(blob, filename, mime, ext) {
     if (window.showSaveFilePicker && isWide()) {
@@ -749,9 +815,8 @@
     ["혈압", /혈압/, "혈압"], ["가려움 · 피부", /가려|두드러기|발진|피부/, "가려"], ["눈 불편", /눈이?\s?(아프|피로|침침|건조|뻑뻑)|안구/, "눈"], ["치통 · 잇몸", /치통|이가?\s?아|잇몸/, "잇몸"],
     ["저림", /저림|저리/, "저리"], ["부종", /부종|붓기|부었|부어/, "부"], ["비염 · 알레르기", /알레르기|비염|재채기/, "비염"]];
   // from~to(포함) 기간 요약: 증상별 횟수, 처음 날짜, 새로 시작/반복 여부
-  function symptomSummary(from, to) {
+  function symptomData(from, to) {
     var logs = data.healthLogs.filter(function (l) { return l.date >= from && l.date <= to; });
-    if (!logs.length) return { html: "<div class='empty' style='padding:10px'>이 기간 건강 기록이 없습니다.</div>", n: 0 };
     var before = addDays(from, -60), prev = data.healthLogs.filter(function (l) { return l.date >= before && l.date < from; });
     var found = [], matched = {};
     SYMPTOMS.forEach(function (sy) {
@@ -764,6 +829,11 @@
     });
     found.sort(function (a, b) { return b.days.length - a.days.length || (a.days[0] < b.days[0] ? -1 : 1); });
     var other = logs.filter(function (l) { return !matched[l.id]; }).length;
+    return { logs: logs, found: found, other: other };
+  }
+  function symptomSummary(from, to) {
+    var D = symptomData(from, to), found = D.found, other = D.other, logs = D.logs;
+    if (!logs.length) return { html: "<div class='empty' style='padding:10px'>이 기간 건강 기록이 없습니다.</div>", n: 0 };
     var h = "<div class='sym-list'>" + found.map(function (f) {
       return "<button type='button' class='sym " + f.lvl + "' data-act='log-search' data-id='" + esc(f.q) + "' title='건강 기록에서 찾기'><b>" + esc(f.name) + "</b><span>" + f.days.length + "일" + (f.days.length > 1 ? " (" + fmtDate(f.days[0]).slice(5) + "~" + fmtDate(f.days[f.days.length - 1]).slice(5) + ")" : " (" + fmtDate(f.days[0]).slice(5) + ")") + "</span><em>" + f.tag + "</em></button>";
     }).join("") + (other ? "<a class='sym other' href='#/logs'><b>기타 메모</b><span>" + other + "건</span></a>" : "") + "</div>";
@@ -1688,7 +1758,7 @@
   }
 
   // ---------------------------------------------------------------- v1.10 진료 반영 (앱 시작 때 한 번)
-    // 공개 배포본: 개인 진료 정보는 넣지 않는다 (노트북 run.bat 판에서 한 번 적용 → Drive 동기화로 받음)
+  // 공개 배포본: 개인 진료 정보는 넣지 않는다 (노트북 run.bat 판에서 한 번 적용 → Drive 동기화로 받음)
   function applyUpdates() { return false; }
 
   // ---------------------------------------------------------------- v1.10 영양 · 영향성 (자료: nutrition-data.js)
@@ -2186,7 +2256,7 @@
     isUnlocked: function () { return $("#lock").hidden; },
     render: function () { if (isFormRoute()) { renderNav(NAV_OF[parseRoute().name]); if (window.HCSync) window.HCSync.renderBadges(); } else render(); },
     toast: toast,
-    _t: { stock: stock, swapDue: swapDue, nextChoices: nextChoices, dictLookup: dictLookup, buildAlerts: buildAlerts, periodsOf: periodsOf, medRunOut: medRunOut, activeInMonth: activeInMonth, workbookSheets: workbookSheets, parseFoods: parseFoods, sumFoods: sumFoods, checkAll: checkAll, supKeysOf: supKeysOf }
+    _t: { stock: stock, swapDue: swapDue, nextChoices: nextChoices, dictLookup: dictLookup, buildAlerts: buildAlerts, periodsOf: periodsOf, medRunOut: medRunOut, activeInMonth: activeInMonth, workbookSheets: workbookSheets, excelBlob: excelBlob, parseFoods: parseFoods, sumFoods: sumFoods, checkAll: checkAll, supKeysOf: supKeysOf }
   };
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init); else init();
 })();
