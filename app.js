@@ -15,11 +15,11 @@
 (function () {
   "use strict";
 
-  var APP_VERSION = "1.10.1";
+  var APP_VERSION = "1.11.0";
   var DATA_KEY = "hc.data.v1";
   var DEVICE_KEY = "hc.device.v1";
   var OLD_DATA_KEY = "supp.data.v1", OLD_RECS_KEY = "supp.recs.v1", OLD_DEVICE_KEY = "supp.device.v1";
-  var COLLECTIONS = ["supplements", "purchases", "groups", "rotations", "candidates", "hospitals", "medications", "healthLogs", "otcMeds", "meals", "exercises", "visits", "mealLogs"];
+  var COLLECTIONS = ["supplements", "purchases", "groups", "rotations", "candidates", "hospitals", "medications", "healthLogs", "otcMeds", "meals", "exercises", "visits", "mealLogs", "exerciseLogs"];
   var SEED_TS = "2026-01-01T00:00:00.000Z";
   var LOCK_AFTER_MS = 5 * 60 * 1000;
   var DEFAULT_PERIOD = 5;
@@ -658,7 +658,7 @@
     Object.keys(mdays).sort().reverse().forEach(function (d) { var its = []; SLOTS.forEach(function (sl) { its = its.concat(parseFoods(mealText(d, sl[0])).items); }); var S = sumFoods(its, 1); s12.push([d].concat(SLOTS.map(function (sl) { return mealText(d, sl[0]); })).concat([Math.round(S.tot.kcal), Math.round(S.tot.carb), Math.round(S.tot.pro), Math.round(S.tot.fat), Math.round(S.tot.na), Math.round(S.tot.ca), Math.round(S.tot.vc), Math.round(S.tot.o3 * 10) / 10])); });
     var s11 = [["병원명", "진료과", "진료일", "진료비", "약값", "증상", "처방전", "다음 진료", "메모"]];
     data.visits.slice().sort(function (a, b) { return a.date < b.date ? 1 : -1; }).forEach(function (v) { s11.push([hospitalName(v.hospitalId), v.dept || "", v.date, clinicFee(v) || "", drugFee(v) || "", v.symptom || "", visitMedsText(v), v.nextVisit || "", v.note || ""]); });
-    return [["통계", st, [16, 14, 12, 12, 12, 12, 10, 12, 30], bold, titles], ["영양제", s1, [14, 26, 12, 28, 20, 20, 8, 12, 9, 12, 8, 8, 12, 9, 12, 11, 30]], ["구매 이력", s2, [12, 28, 14, 10, 8, 10]], ["처방약", s4, [14, 10, 12, 24, 22, 24, 18, 40, 12, 9, 12, 8]], ["건강 기록", s5, [12, 80]], ["병원진료", s11, [16, 10, 11, 10, 10, 36, 36, 11, 20]], ["상비약", s8, [22, 18, 18, 24, 22, 11, 12, 9, 11, 10, 20]], ["먹은 음식", s12, [11, 24, 24, 24, 20, 10, 10, 10, 9, 10, 9, 10, 12]], ["식단", s9, [12, 18, 30, 50, 20, 14]], ["운동", s10, [24, 56, 20, 14]], ["추천 영양제", s6, [10, 30, 12, 24, 20, 14, 10, 16, 36]]];
+    return [["통계", st, [16, 14, 12, 12, 12, 12, 10, 12, 30], bold, titles], ["영양제", s1, [14, 26, 12, 28, 20, 20, 8, 12, 9, 12, 8, 8, 12, 9, 12, 11, 30]], ["구매 이력", s2, [12, 28, 14, 10, 8, 10]], ["처방약", s4, [14, 10, 12, 24, 22, 24, 18, 40, 12, 9, 12, 8]], ["건강 기록", s5, [12, 80]], ["병원진료", s11, [16, 10, 11, 10, 10, 36, 36, 11, 20]], ["상비약", s8, [22, 18, 18, 24, 22, 11, 12, 9, 11, 10, 20]], ["먹은 음식", s12, [11, 24, 24, 24, 20, 10, 10, 10, 9, 10, 9, 10, 12]], ["운동 기록", exSheet(), [11, 8, 26, 8, 8, 56, 40]], ["식단", s9, [12, 18, 30, 50, 20, 14]], ["운동", s10, [24, 56, 20, 14]], ["추천 영양제", s6, [10, 30, 12, 24, 20, 14, 10, 16, 36]]];
   }
   function saveBlob(blob, filename, mime, ext) {
     if (window.showSaveFilePicker && isWide()) {
@@ -1663,7 +1663,7 @@
   function viewKb(col) {
     var K = KB[col], whens = K.hasWhen ? kbWhens(col) : [];
     if (K.tab !== "all" && whens.indexOf(K.tab) < 0) K.tab = "all";
-    var h = header(K.title, "<a class='btn btn-primary' href='#/" + col + "-new'>" + K.addLabel + "</a>", K.sub) + (col === "meals" ? mealModeTabs() : "");
+    var h = header(K.title, "<a class='btn btn-primary' href='#/" + col + "-new'>" + K.addLabel + "</a>", K.sub) + (col === "meals" ? mealModeTabs() : exModeTabs());
     h += "<div class='tabs'>" + [["all", "전체", "📋"]].concat(whens.map(function (w) { return [w, w, whenIcon(w)]; })).map(function (t) {
       var n = data[col].filter(function (x) { return t[0] === "all" || x.when === t[0]; }).length;
       return "<button class='tab" + (K.tab === t[0] ? " active" : "") + "' data-act='kb-tab' data-g='" + col + "' data-id='" + esc(t[0]) + "'>" + t[2] + " " + esc(t[1]) + " " + n + "</button>";
@@ -1935,6 +1935,95 @@
     });
   }
 
+  // ---------------------------------------------------------------- 운동: 날짜별 완료 체크 (v1.11)
+  // 기록 1건 = 날짜 + 운동 (exerciseLogs). 완료한 동작은 글자로 남겨, 나중에 운동 방법을 고쳐도 예전 기록이 바뀌지 않는다.
+  var exMode = "check", exDate = null;
+  function exModeTabs() { return "<div class='tabs mode-tabs'>" + [["check", "✅ 운동 체크"], ["how", "📖 운동 방법"]].map(function (t) { return "<button class='tab" + (exMode === t[0] ? " active" : "") + "' data-act='ex-mode' data-id='" + t[0] + "'>" + t[1] + "</button>"; }).join("") + "</div>"; }
+  function exLogId(d, k) { return "el-" + d + "-" + k; }
+  function exIsWeek(x) { return /주간\s*일정/.test(kbTitle("exercises", x)); }
+  // '주간 일정' 항목에 "토: 수영 (오전)"처럼 적힌 그 요일 일정. 헬스·휴식이 아니면 한 번에 체크하는 운동으로 보여 준다.
+  function exWeekPlan(d) {
+    var w = wdName(d).charAt(0), out = "";
+    data.exercises.filter(exIsWeek).forEach(function (x) { kbSteps(x.steps).forEach(function (t) { var m = /^([월화수목금토일])(?:요일)?\s*[:：]\s*(.+)$/.exec(t); if (m && m[1] === w) out = m[2]; }); });
+    return out;
+  }
+  // 그날 보여 줄 운동: 제목에 요일이 든 운동 + 주간 일정의 다른 운동 + 이미 기록이 있는 운동
+  function exCards(d) {
+    var out = [], seen = {}, plan = exWeekPlan(d);
+    function put(k, title, steps, log) { if (seen[k]) return; seen[k] = 1; out.push({ k: k, title: title, steps: steps, log: log || get("exerciseLogs", exLogId(d, k)) }); }
+    function fromEx(x) { var t = kbTitle("exercises", x), st = kbSteps(x.steps); put(x.id, t, /요일|헬스/.test(t) && st.length ? st : [t.replace(/^.* - /, "") + " 완료"]); }
+    data.exercises.filter(function (x) { return !exIsWeek(x) && kbTitle("exercises", x).indexOf(wdName(d)) >= 0; }).sort(function (a, b) { return kbTitle("exercises", a).localeCompare(kbTitle("exercises", b), "ko"); }).forEach(fromEx);
+    if (plan && !/헬스|휴식|쉼/.test(plan)) put("act", plan, [plan.replace(/\s*\(.*\)\s*$/, "") + " 완료"]);
+    data.exerciseLogs.filter(function (l) { return l.date === d && l.exId !== "memo"; }).forEach(function (l) { var x = get("exercises", l.exId); if (x) fromEx(x); else put(l.exId, l.title, (l.steps || l.done || []), l); });
+    out.forEach(function (c) { var done = (c.log && c.log.done) || []; c.done = done; c.steps = c.steps.concat(done.filter(function (t) { return c.steps.indexOf(t) < 0; })); });
+    return out;
+  }
+  function exSave(c, d, done) {
+    var id = exLogId(d, c.k), l = get("exerciseLogs", id) || { id: id, date: d, exId: c.k };
+    l.title = c.title; l.steps = c.steps.slice(); l.total = c.steps.length; l.done = done; upsert("exerciseLogs", l); saveData();
+  }
+  function exToggle(k, i) {
+    var d = exDate || today(), c = exCards(d).find(function (x) { return x.k === k; }); if (!c) return;
+    var all = c.done.length >= c.steps.length, t = c.steps[i];
+    exSave(c, d, i < 0 ? (all ? [] : c.steps.slice()) : c.steps.filter(function (s) { return s === t ? c.done.indexOf(s) < 0 : c.done.indexOf(s) >= 0; }));
+    render();
+  }
+  function exMemo(d) { var l = get("exerciseLogs", exLogId(d, "memo")); return l ? l.note || "" : ""; }
+  function exSaveMemo(d, text) {
+    var id = exLogId(d, "memo"), l = get("exerciseLogs", id), t = trimLines(text);
+    if ((l ? l.note || "" : "") === t) return;
+    l = l || { id: id, date: d, exId: "memo" }; l.note = t; upsert("exerciseLogs", l); saveData();
+  }
+  // 그날 상태: 2 모두 완료, 1 일부, 0 없음
+  function exState(d) {
+    var ls = data.exerciseLogs.filter(function (l) { return l.date === d && (l.done || []).length; });
+    return !ls.length ? 0 : ls.every(function (l) { return l.done.length >= l.total; }) ? 2 : 1;
+  }
+  // 동작 이름과 같은 '운동 방법'(그림 있는 것) 찾기
+  function exHow(step) {
+    var head = norm(step.split(":")[0]);
+    return data.exercises.filter(function (x) { var n = kbTitle("exercises", x).split(" - ").pop(); return (x.images || []).length && n.length > 1 && head.indexOf(norm(n)) >= 0; });
+  }
+  function viewExCheck() {
+    var d = exDate || today(), cards = exCards(d), mon = addDays(d, -((parseYmd(d).getDay() + 6) % 7)), days = {}, i;
+    var h = header("운동", "", "그날 한 운동을 눌러 체크합니다. 누르면 바로 저장됩니다.") + exModeTabs();
+    h += "<div class='period-bar meal-date'><div class='psel'><button class='btn btn-sm' data-act='ex-day' data-id='-1' title='전날'>◀</button><input class='input' type='date' id='ex-date' value='" + d + "' max='" + today() + "'><button class='btn btn-sm' data-act='ex-day' data-id='1' title='다음날'" + (d >= today() ? " disabled" : "") + ">▶</button></div><span class='muted'>" + wdName(d) + "</span>" + (d !== today() ? "<button class='btn btn-sm' data-act='ex-day' data-id='0'>오늘로</button>" : "") + "</div>";
+    h += "<div class='ex-week'>";
+    for (i = 0; i < 7; i++) { var w = addDays(mon, i), st = exState(w); h += "<button type='button' class='ex-d s" + st + (w === d ? " sel" : "") + "' data-act='ex-goto' data-id='" + w + "'" + (w > today() ? " disabled" : "") + " aria-label='" + wdName(w) + " " + ["기록 없음", "일부 완료", "모두 완료"][st] + "'><span>" + wdName(w).charAt(0) + "</span><b>" + ["·", "△", "✓"][st] + "</b><small>" + parseYmd(w).getDate() + "</small></button>"; }
+    h += "</div>";
+    data.exerciseLogs.forEach(function (l) { if (ym(l.date) === ym(d) && (l.done || []).length) days[l.date] = 1; });
+    h += "<div class='muted ex-sum'>" + monthLabel(ym(d)) + " 운동한 날 <b>" + Object.keys(days).length + "일</b> (✓ 모두 완료, △ 일부 완료)</div>";
+    if (!cards.length) h += "<div class='empty'>" + (/휴식|쉼/.test(exWeekPlan(d)) ? "쉬는 날입니다. 따로 한 운동이 있으면 아래에서 고르세요." : "이 요일에 정해진 운동이 없습니다. 아래에서 고르세요.") + "</div>";
+    h += "<div class='ex-cards'>" + cards.map(function (c) {
+      var all = c.done.length >= c.steps.length, one = c.steps.length === 1;
+      return "<div class='card ex-card'><div class='ex-head'><b>" + esc(c.title) + "</b>" + (one ? "" : "<span class='muted'>" + c.done.length + " / " + c.steps.length + "</span>") + "</div>" + c.steps.map(function (t, n) {
+        var on = c.done.indexOf(t) >= 0, how = exHow(t);
+        return "<div class='ex-row'><button type='button' class='ex-st" + (on ? " on" : "") + "' role='checkbox' aria-checked='" + on + "' data-act='ex-check' data-id='" + esc(c.k) + "' data-g='" + n + "'><i>" + (on ? "✓" : "") + "</i><span>" + esc(t) + "</span></button>" +
+          (how.length ? "<span class='ex-how'>" + how.map(function (x) { return "<button type='button' class='linklike' data-act='kb-open' data-g='exercises' data-id='" + esc(x.id) + "'>" + (how.length > 1 ? esc(kbTitle("exercises", x).split(" - ").pop()) : "그림") + "</button>"; }).join("") + "</span>" : "") + "</div>";
+      }).join("") + (one && !c.log ? "" : "<div class='actions-row'>" + (one ? "" : "<button class='btn btn-sm' data-act='ex-all' data-id='" + esc(c.k) + "'>" + (all ? "모두 해제" : "모두 완료") + "</button>") + (c.log ? "<button class='btn btn-sm btn-text' data-act='ex-remove' data-id='" + esc(c.k) + "'>이날 기록 지우기</button>" : "") + "</div>") + "</div>";
+    }).join("") + "</div>";
+    var rest = data.exercises.filter(function (x) { return !exIsWeek(x) && !cards.some(function (c) { return c.k === x.id; }); }).sort(function (a, b) { return kbTitle("exercises", a).localeCompare(kbTitle("exercises", b), "ko"); });
+    h += "<div class='field'><label for='ex-add'>다른 운동 추가</label><select class='input' id='ex-add'><option value=''>운동을 고르세요</option>" + rest.map(function (x) { return "<option value='" + esc(x.id) + "'>" + esc(kbTitle("exercises", x)) + "</option>"; }).join("") + "</select></div>";
+    return h + "<div class='field' style='margin-top:12px'><label for='ex-memo'>메모</label><textarea class='input meal-in' id='ex-memo' rows='2' placeholder='예: 걷기 25분까지 편했음, 다음엔 1세트 더'>" + esc(exMemo(d)) + "</textarea></div>";
+  }
+  function bindExCheck() {
+    var d = exDate || today(), di = $("#ex-date"), ad = $("#ex-add"), me = $("#ex-memo"), tm = null;
+    di.onchange = function () { if (di.value) { exDate = di.value > today() ? today() : di.value; render(); } };
+    ad.onchange = function () { var x = get("exercises", ad.value); if (!x) return; var t = kbTitle("exercises", x), st = kbSteps(x.steps); exSave({ k: x.id, title: t, steps: /요일|헬스/.test(t) && st.length ? st : [t.replace(/^.* - /, "") + " 완료"] }, d, []); render(); };
+    me.oninput = function () { clearTimeout(tm); tm = setTimeout(function () { exSaveMemo(d, me.value); }, 600); };
+    me.onblur = function () { clearTimeout(tm); exSaveMemo(d, me.value); };
+  }
+  function exSheet() {
+    var rows = [["날짜", "요일", "운동", "완료", "전체", "완료한 동작", "메모"]], by = {};
+    data.exerciseLogs.forEach(function (l) { if (l.note || (l.done || []).length) (by[l.date] = by[l.date] || []).push(l); });
+    Object.keys(by).sort().reverse().forEach(function (d) {
+      var ls = by[d].filter(function (l) { return l.exId !== "memo"; }), m = exMemo(d);
+      if (!ls.length) rows.push([d, wdName(d), "", "", "", "", m]);
+      ls.forEach(function (l, i) { rows.push([d, wdName(d), l.title || "", l.done.length, l.total, l.done.join("\n"), i ? "" : m]); });
+    });
+    return rows;
+  }
+
   // ---------------------------------------------------------------- 식단: 먹은 음식 기록 · 성분 분석
   var mealMode = "log", mealDate = null, mealRange = "day";
   function mealModeTabs() { return "<div class='tabs mode-tabs'>" + [["log", "🍚 먹은 음식"], ["recipe", "📖 조리 방법"]].map(function (t) { return "<button class='tab" + (mealMode === t[0] ? " active" : "") + "' data-act='meal-mode' data-id='" + t[0] + "'>" + t[1] + "</button>"; }).join("") + "</div>"; }
@@ -2103,7 +2192,7 @@
       case "otc-edit": html = viewOtcForm(r.id); break;
       case "check": html = viewCheck(); break;
       case "meals": html = mealMode === "log" ? viewMealLog() : viewKb("meals"); break;
-      case "exercises": html = viewKb(r.name); break;
+      case "exercises": html = exMode === "check" ? viewExCheck() : viewKb("exercises"); break;
       case "meals-new": case "exercises-new": html = viewKbForm(r.name.split("-")[0], null); break;
       case "meals-edit": case "exercises-edit": html = viewKbForm(r.name.split("-")[0], r.id); break;
       case "costs": if (r.q.y) { costYear = r.q.y; history.replaceState(null, "", "#/costs"); } html = viewCosts(); break;
@@ -2125,6 +2214,7 @@
     if (r.name === "otc") bindSearch("#otc-q", function (v) { otcQuery = v; }, "#otc-results", otcResults);
     if (r.name === "otc-new" || r.name === "otc-edit") bindOtcForm(r.id);
     if (r.name === "meals" && mealMode === "log") bindMealLog();
+    if (r.name === "exercises" && exMode === "check") bindExCheck();
     if (KB[r.name] && $("#kb-q")) bindSearch("#kb-q", function (v) { KB[r.name].q = v; }, "#kb-results", function () { return kbResults(r.name); });
     if (/^(meals|exercises)-(new|edit)$/.test(r.name)) bindKbForm(r.name.split("-")[0], r.id);
     if (r.name === "cands") { var fi = $("#yt-file"); if (fi) fi.onchange = function () { if (fi.files[0]) importYoutubeExcel(fi.files[0]); }; }
@@ -2180,6 +2270,12 @@
       case "visit-open": visitOpen(id); break;
       case "check-waiting": checkWaiting = id === "1"; render(); break;
       case "food-swap": foodSwapModal(id); break;
+      case "ex-mode": exMode = id; render(); break;
+      case "ex-day": exDate = id === "0" ? today() : addDays(exDate || today(), +id); if (exDate > today()) exDate = today(); render(); break;
+      case "ex-goto": if (id <= today()) { exDate = id; render(); } break;
+      case "ex-check": exToggle(id, +gid); break;
+      case "ex-all": exToggle(id, -1); break;
+      case "ex-remove": confirmBox("운동 기록 지우기", "이날의 이 운동 체크를 지울까요?", "지우기", function () { remove("exerciseLogs", exLogId(exDate || today(), id)); saveData(); render(); }, true); break;
       case "meal-mode": mealMode = id; render(); break;
       case "meal-range": mealRange = id; render(); break;
       case "meal-day": mealDate = id === "0" ? today() : addDays(mealDate || today(), +id); if (mealDate > today()) mealDate = today(); render(); break;

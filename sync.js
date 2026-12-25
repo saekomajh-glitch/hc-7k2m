@@ -102,7 +102,7 @@
   function ts(e) { return e.updatedAt || e.createdAt || ""; }
   function merge(a, b) {
     a = a || {}; b = b || {};
-    var cols = (app() && app().collections) || ["supplements", "purchases", "groups", "rotations", "candidates", "hospitals", "medications", "healthLogs", "otcMeds", "meals", "exercises", "visits", "mealLogs"];
+    var cols = (app() && app().collections) || ["supplements", "purchases", "groups", "rotations", "candidates", "hospitals", "medications", "healthLogs", "otcMeds", "meals", "exercises", "visits", "mealLogs", "exerciseLogs"];
     var tomb = {};
     (a.tombstones || []).concat(b.tombstones || []).forEach(function (t) { if (!tomb[t.id] || t.deletedAt > tomb[t.id].deletedAt) tomb[t.id] = t; });
     var out = { tombstones: Object.keys(tomb).map(function (k) { return tomb[k]; }) };
